@@ -32,7 +32,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
+      # A cached CMake build from another NDK path makes CMake reset its cache and drop
+      # whisper.cpp's -D options, so keep caches per NDK.
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ndk-${{ env.NDK_VERSION }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
