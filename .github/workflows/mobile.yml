@@ -38,7 +38,7 @@ jobs:
       # Re-running CMake on a cached whisper.cpp build makes it reset its cache and drop
       # whisper-rs-sys's -D options ("tests is not an existing directory"), so always build it fresh.
       - name: Drop the cached whisper.cpp build
-        run: rm -rf target/aarch64-linux-android/release/build/whisper-rs-sys-* target/aarch64-linux-android/release/.fingerprint/whisper-rs-sys-*
+        run: rm -rf target/aarch64-linux-android/release/{build,.fingerprint}/whisper-rs-sys*
       - uses: actions/setup-node@v4
         with:
           node-version: 22
