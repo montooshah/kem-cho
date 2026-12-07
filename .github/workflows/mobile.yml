@@ -17,7 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ inputs.tag || github.sha }}
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -56,7 +56,8 @@ jobs:
             keytool -genkeypair -keystore "$key" -alias kemcho -keyalg RSA -keysize 2048 \
               -validity 10000 -storepass "$password" -keypass "$password" -dname "CN=Kem Cho"
           fi
-          printf 'storeFile=%s\npassword=%s\nkeyAlias=kemcho\n' "$key" "$password" > keystore.properties
+          # keystore.properties is a Java properties file, where backslashes are escapes.
+          printf 'storeFile=%s\npassword=%s\nkeyAlias=kemcho\n' "$key" "${password//\\/\\\\}" > keystore.properties
       - run: npx tauri android build --apk --target aarch64 --ci
         working-directory: app
       - name: Name the APK
@@ -78,7 +79,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ inputs.tag || github.sha }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios-sim
