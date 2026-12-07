@@ -664,12 +664,33 @@ fn app_info() -> serde_json::Value {
     })
 }
 
+/// iOS starts apps in a playback-only audio session, so the microphone stays silent until the
+/// category allows recording.
+#[cfg(target_os = "ios")]
+fn allow_recording() {
+    use objc2_avf_audio::{AVAudioSession, AVAudioSessionCategoryPlayAndRecord};
+    // SAFETY: the shared session is a process-wide singleton and the category is a system constant.
+    unsafe {
+        let session = AVAudioSession::sharedInstance();
+        if let Some(category) = AVAudioSessionCategoryPlayAndRecord {
+            if let Err(err) = session.setCategory_error(category) {
+                tracing::warn!("audio session category: {err:?}");
+            }
+        }
+        if let Err(err) = session.setActive_error(true) {
+            tracing::warn!("audio session: {err:?}");
+        }
+    }
+}
+
 fn build_state(app: &AppHandle) -> AppState {
     #[cfg(mobile)]
     match app.path().app_data_dir() {
         Ok(dir) => kemcho_core::paths::set_data_dir(dir),
         Err(err) => tracing::warn!("no app data folder: {err}"),
     }
+    #[cfg(target_os = "ios")]
+    allow_recording();
     let settings = Settings::load();
     let history = History::open()
         .inspect_err(|e| tracing::warn!("history unavailable: {e:#}"))
