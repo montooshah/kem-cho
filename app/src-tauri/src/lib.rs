@@ -171,7 +171,11 @@ fn start_recording(app: &AppHandle, mode: Mode) {
             return;
         }
     }
+    #[cfg(target_os = "ios")]
+    audio_session(true);
     if let Err(err) = state.recorder.start(microphone) {
+        #[cfg(target_os = "ios")]
+        audio_session(false);
         drop(session);
         emit_status(app, Phase::Idle, Some(format!("Microphone error: {err:#}")));
         return;
@@ -267,7 +271,10 @@ struct Heard {
 /// Stops recording and transcribes what was said.
 fn hear(app: &AppHandle) -> anyhow::Result<Option<Heard>> {
     let state = app.state::<AppState>();
-    let samples = state.recorder.stop()?;
+    let samples = state.recorder.stop();
+    #[cfg(target_os = "ios")]
+    audio_session(false);
+    let samples = samples?;
     let audio_ms = samples.len() as u64 * 1000 / kemcho_core::SAMPLE_RATE as u64;
     let Some(speech) = vad::trim(&samples, vad::DEFAULT_MIN_RMS) else {
         return Ok(None);
@@ -664,20 +671,30 @@ fn app_info() -> serde_json::Value {
     })
 }
 
-/// iOS starts apps in a playback-only audio session, so the microphone stays silent until the
-/// category allows recording.
+/// iOS starts apps in a playback-only, inactive audio session, which reports no microphone. The
+/// session is turned on only while recording, so other apps' audio keeps playing otherwise.
 #[cfg(target_os = "ios")]
-fn allow_recording() {
-    use objc2_avf_audio::{AVAudioSession, AVAudioSessionCategoryPlayAndRecord};
+fn audio_session(recording: bool) {
+    use objc2_avf_audio::{
+        AVAudioSession, AVAudioSessionCategoryPlayAndRecord, AVAudioSessionSetActiveOptions,
+    };
     // SAFETY: the shared session is a process-wide singleton and the category is a system constant.
     unsafe {
         let session = AVAudioSession::sharedInstance();
-        // Only the category: iOS activates the session when recording starts, so other apps'
-        // audio keeps playing until then.
-        if let Some(category) = AVAudioSessionCategoryPlayAndRecord {
-            if let Err(err) = session.setCategory_error(category) {
-                tracing::warn!("audio session category: {err:?}");
+        if recording {
+            if let Some(category) = AVAudioSessionCategoryPlayAndRecord {
+                if let Err(err) = session.setCategory_error(category) {
+                    tracing::warn!("audio session category: {err:?}");
+                }
             }
+        }
+        let options = if recording {
+            AVAudioSessionSetActiveOptions::empty()
+        } else {
+            AVAudioSessionSetActiveOptions::NotifyOthersOnDeactivation
+        };
+        if let Err(err) = session.setActive_withOptions_error(recording, options) {
+            tracing::warn!("audio session: {err:?}");
         }
     }
 }
@@ -688,8 +705,6 @@ fn build_state(app: &AppHandle) -> AppState {
         Ok(dir) => kemcho_core::paths::set_data_dir(dir),
         Err(err) => tracing::warn!("no app data folder: {err}"),
     }
-    #[cfg(target_os = "ios")]
-    allow_recording();
     let settings = Settings::load();
     let history = History::open()
         .inspect_err(|e| tracing::warn!("history unavailable: {e:#}"))
