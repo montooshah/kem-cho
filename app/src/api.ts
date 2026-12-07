@@ -149,6 +149,9 @@ export const api = {
 }
 
 /** Formats a Tauri accelerator for display, e.g. `CommandOrControl+Shift+Space`. */
+/** Phones have no global shortcuts or pasting into other apps. */
+export const isPhone = (os: string) => os === 'android' || os === 'ios'
+
 export function prettyShortcut(accelerator: string, os: string): string {
   const mac = os === 'macos'
   return accelerator

@@ -1,0 +1,11 @@
+{
+  "identifier": "app.kemcho",
+  "app": {
+    "windows": [{ "label": "main", "title": "Kem Cho" }]
+  },
+  "bundle": {
+    "iOS": {
+      "frameworks": ["Accelerate", "AudioToolbox", "AVFAudio", "CoreAudio"]
+    }
+  }
+}

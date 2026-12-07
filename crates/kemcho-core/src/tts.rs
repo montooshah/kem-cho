@@ -395,7 +395,9 @@ fn speak_system(rx: Receiver<String>, cancel: Arc<AtomicBool>) -> Result<()> {
 }
 
 fn system_voice(text: &str) -> Result<Command> {
-    if cfg!(target_os = "macos") {
+    if cfg!(any(target_os = "android", target_os = "ios")) {
+        bail!("Spoken replies aren't available on phones yet.")
+    } else if cfg!(target_os = "macos") {
         let mut cmd = Command::new("say");
         cmd.arg("--").arg(text);
         Ok(cmd)

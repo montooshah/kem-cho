@@ -82,7 +82,8 @@ fn reply(app: &AppHandle, id: u64, question: &str) -> anyhow::Result<String> {
     set_phase(app, Phase::Thinking);
     emit_status(app, Phase::Thinking, None);
 
-    let speech = if settings.speak_replies {
+    // Phones have no local voice yet; replies are shown only.
+    let speech = if settings.speak_replies && cfg!(desktop) {
         match tts::Speech::start(&settings.agent_voice, cancel.clone()) {
             Ok(speech) => Some(speech),
             Err(err) => {

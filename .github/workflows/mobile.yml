@@ -1,0 +1,114 @@
+name: Mobile
+
+# Android APK and iOS simulator app. Called by CI, and by Release with a tag
+# to attach the builds to that tag's release.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        default: ''
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    env:
+      NDK_VERSION: 27.2.12479018
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.sha }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Android NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" > /dev/null
+          NDK="$ANDROID_HOME/ndk/$NDK_VERSION"
+          echo "NDK_HOME=$NDK" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$NDK" >> "$GITHUB_ENV"
+          echo "BINDGEN_EXTRA_CLANG_ARGS=--sysroot=$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      # A cached CMake build from another NDK path makes CMake reset its cache and drop
+      # whisper.cpp's -D options, so keep caches per NDK.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ndk-${{ env.NDK_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci
+        working-directory: app
+      - name: Signing key
+        working-directory: app/src-tauri/gen/android
+        env:
+          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          key="$RUNNER_TEMP/kemcho.jks"
+          if [ -n "$ANDROID_KEYSTORE" ]; then
+            echo "$ANDROID_KEYSTORE" | base64 -d > "$key"
+            password="$ANDROID_KEY_PASSWORD"
+          else
+            echo "::warning::No ANDROID_KEYSTORE secret, so this APK is signed with a one-off key and can't update an earlier install."
+            password=$(openssl rand -hex 16)
+            keytool -genkeypair -keystore "$key" -alias kemcho -keyalg RSA -keysize 2048 \
+              -validity 10000 -storepass "$password" -keypass "$password" -dname "CN=Kem Cho"
+          fi
+          # keystore.properties is a Java properties file, where backslashes are escapes.
+          printf 'storeFile=%s\npassword=%s\nkeyAlias=kemcho\n' "$key" "${password//\\/\\\\}" > keystore.properties
+      - run: npx tauri android build --apk --target aarch64 --ci
+        working-directory: app
+      - name: Name the APK
+        run: |
+          version=$(node -p "require('./app/src-tauri/tauri.conf.json').version")
+          mv app/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk \
+            "Kem.Cho_${version}_android_arm64.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: '*.apk'
+      - if: inputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ inputs.tag }}" *.apk --clobber
+
+  ios-simulator:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.sha }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci
+        working-directory: app
+      - run: npx tauri ios init --ci
+        working-directory: app
+      - run: npx tauri ios build --target aarch64-sim --ci
+        working-directory: app
+      - name: Zip the simulator app
+        run: |
+          version=$(node -p "require('./app/src-tauri/tauri.conf.json').version")
+          bundle=$(find app/src-tauri/gen/apple/build -type d -name '*.app' | head -1)
+          ditto -c -k --keepParent "$bundle" "Kem.Cho_${version}_ios-simulator_arm64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-simulator
+          path: '*.zip'
+      - if: inputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ inputs.tag }}" *.zip --clobber

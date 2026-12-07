@@ -12,6 +12,10 @@ pub struct Paster {
 }
 
 impl Paster {
+    pub fn new(_app: &tauri::AppHandle) -> Self {
+        Self::default()
+    }
+
     fn clipboard(&mut self) -> Result<&mut arboard::Clipboard> {
         if self.clipboard.is_none() {
             self.clipboard = Some(arboard::Clipboard::new().context("opening the clipboard")?);

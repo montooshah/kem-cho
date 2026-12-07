@@ -62,3 +62,10 @@ jobs:
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
+
+  mobile:
+    needs: build
+    uses: ./.github/workflows/mobile.yml
+    with:
+      tag: ${{ inputs.tag || github.ref_name }}
+    secrets: inherit
