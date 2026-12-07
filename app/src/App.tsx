@@ -4,6 +4,7 @@ import {
   api,
   acceleratorFromEvent,
   formatBytes,
+  isPhone,
   prettyShortcut,
   type AgentStatus,
   type AppInfo,
@@ -118,7 +119,7 @@ export default function App() {
           <div className="banner">
             Kem Cho needs a speech model ({formatBytes(current.size_bytes)})
             before it can listen. It downloads once; after that nothing leaves
-            your computer.
+            this device.
             <button
               className="primary"
               disabled={current.id in progress}
@@ -194,6 +195,7 @@ function Agent({
   os: string;
   onError: (e: string) => void;
 }) {
+  const phone = isPhone(os);
   const [agent, setAgent] = useState<AgentStatus | null>(null);
   const [voices, setVoices] = useState<Voices | null>(null);
   const [pull, setPull] = useState<PullProgress | null>(null);
@@ -353,11 +355,18 @@ function Agent({
           <div className={`phase ${status.phase}`}>
             {PHASE_LABELS[status.phase]}
           </div>
-          <p>
-            {settings.shortcut_mode === "hold" ? "Hold" : "Press"}{" "}
-            <kbd>{prettyShortcut(settings.agent_shortcut, os)}</kbd> and ask
-            anything. Press it again while Kem Cho talks to stop it.
-          </p>
+          {phone ? (
+            <p>
+              Tap Ask, speak your question, and tap Done. The answer appears
+              below.
+            </p>
+          ) : (
+            <p>
+              {settings.shortcut_mode === "hold" ? "Hold" : "Press"}{" "}
+              <kbd>{prettyShortcut(settings.agent_shortcut, os)}</kbd> and ask
+              anything. Press it again while Kem Cho talks to stop it.
+            </p>
+          )}
           {status.message && <p className="muted">{status.message}</p>}
         </div>
         <button
@@ -410,21 +419,23 @@ function Agent({
       </div>
 
       <h2>Settings</h2>
-      <Row
-        title="Agent shortcut"
-        hint="Works in any app. Uses the same hold or tap mode as dictation."
-      >
-        <ShortcutField
-          value={settings.agent_shortcut}
-          os={os}
-          onChange={(agent_shortcut) => save({ ...settings, agent_shortcut })}
-        />
-      </Row>
+      {!phone && (
+        <Row
+          title="Agent shortcut"
+          hint="Works in any app. Uses the same hold or tap mode as dictation."
+        >
+          <ShortcutField
+            value={settings.agent_shortcut}
+            os={os}
+            onChange={(agent_shortcut) => save({ ...settings, agent_shortcut })}
+          />
+        </Row>
+      )}
       <Row
         title="Language model"
         hint={
           agent?.version
-            ? `Ollama ${agent.version} on this computer.`
+            ? `Ollama ${agent.version} at ${settings.ollama_url}.`
             : "Runs in Ollama."
         }
       >
@@ -442,57 +453,70 @@ function Agent({
       </Row>
       <Row
         title="“Kem cho” commands"
-        hint="Start a dictation with “Kem cho” to ask a question, “Kem cho, write …” to have text written for you, or select text and say “Kem cho, make this formal”."
+        hint={
+          phone
+            ? "Start a dictation with “Kem cho” to ask a question, or “Kem cho, write …” to have text written for you."
+            : "Start a dictation with “Kem cho” to ask a question, “Kem cho, write …” to have text written for you, or select text and say “Kem cho, make this formal”."
+        }
       >
         <Toggle
           checked={settings.agent_commands}
           onChange={(agent_commands) => save({ ...settings, agent_commands })}
         />
       </Row>
-      <Row title="Speak replies" hint="Off: replies are only shown here.">
-        <Toggle
-          checked={settings.speak_replies}
-          onChange={(speak_replies) => save({ ...settings, speak_replies })}
-        />
-      </Row>
-      {voices?.neural ? (
-        <Row title="Voice" hint="Piper neural voices, run on this computer.">
-          <select
-            value={settings.agent_voice}
-            onChange={(e) => save({ ...settings, agent_voice: e.target.value })}
-          >
-            {voices.voices.map((v) => (
-              <option key={v.id} value={v.id}>
-                {v.installed ? "✓ " : ""}
-                {v.label}
-              </option>
-            ))}
-          </select>
-          <button
-            className="ghost"
-            disabled={!voiceReady}
-            onClick={() =>
-              api
-                .previewVoice(settings.agent_voice)
-                .catch((e) => onError(String(e)))
-            }
-          >
-            Preview
-          </button>
-        </Row>
-      ) : (
-        <Row title="Voice" hint="Uses your system voice.">
-          <button
-            className="ghost"
-            onClick={() =>
-              api
-                .previewVoice(settings.agent_voice)
-                .catch((e) => onError(String(e)))
-            }
-          >
-            Preview
-          </button>
-        </Row>
+      {!phone && (
+        <>
+          <Row title="Speak replies" hint="Off: replies are only shown here.">
+            <Toggle
+              checked={settings.speak_replies}
+              onChange={(speak_replies) => save({ ...settings, speak_replies })}
+            />
+          </Row>
+          {voices?.neural ? (
+            <Row
+              title="Voice"
+              hint="Piper neural voices, run on this computer."
+            >
+              <select
+                value={settings.agent_voice}
+                onChange={(e) =>
+                  save({ ...settings, agent_voice: e.target.value })
+                }
+              >
+                {voices.voices.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.installed ? "✓ " : ""}
+                    {v.label}
+                  </option>
+                ))}
+              </select>
+              <button
+                className="ghost"
+                disabled={!voiceReady}
+                onClick={() =>
+                  api
+                    .previewVoice(settings.agent_voice)
+                    .catch((e) => onError(String(e)))
+                }
+              >
+                Preview
+              </button>
+            </Row>
+          ) : (
+            <Row title="Voice" hint="Uses your system voice.">
+              <button
+                className="ghost"
+                onClick={() =>
+                  api
+                    .previewVoice(settings.agent_voice)
+                    .catch((e) => onError(String(e)))
+                }
+              >
+                Preview
+              </button>
+            </Row>
+          )}
+        </>
       )}
       <Row
         title="Personality"
@@ -512,7 +536,11 @@ function Agent({
       />
       <Row
         title="Ollama address"
-        hint="Change only if Ollama runs on another port."
+        hint={
+          phone
+            ? "Ollama runs on your computer. Enter its Wi-Fi address, e.g. http://192.168.1.20:11434, and start Ollama with OLLAMA_HOST=0.0.0.0."
+            : "Change only if Ollama runs on another port."
+        }
       >
         <input
           defaultValue={settings.ollama_url}
@@ -651,6 +679,7 @@ function General({
 
   const verb = settings.shortcut_mode === "hold" ? "Hold" : "Press";
   const phaseLabel = PHASE_LABELS[status.phase];
+  const phone = isPhone(os);
 
   return (
     <section>
@@ -658,16 +687,23 @@ function General({
       <div className="hero">
         <div>
           <div className={`phase ${status.phase}`}>{phaseLabel}</div>
-          <p>
-            {verb} <kbd>{prettyShortcut(settings.shortcut, os)}</kbd>, speak,
-            and{" "}
-            {settings.shortcut_mode === "hold" ? "let go" : "press it again"}.
-            Kem Cho{" "}
-            {settings.paste
-              ? "types what you said where your cursor is"
-              : "copies what you said"}
-            .
-          </p>
+          {phone ? (
+            <p>
+              Tap Start, speak, and tap Stop. Kem Cho copies what you said,
+              ready to paste in any app.
+            </p>
+          ) : (
+            <p>
+              {verb} <kbd>{prettyShortcut(settings.shortcut, os)}</kbd>, speak,
+              and{" "}
+              {settings.shortcut_mode === "hold" ? "let go" : "press it again"}.
+              Kem Cho{" "}
+              {settings.paste
+                ? "types what you said where your cursor is"
+                : "copies what you said"}
+              .
+            </p>
+          )}
           {status.message && <p className="muted">{status.message}</p>}
           {last && <blockquote>{last.text}</blockquote>}
         </div>
@@ -676,35 +712,39 @@ function General({
           onClick={() => api.toggleDictation()}
           disabled={status.phase !== "idle" && status.phase !== "recording"}
         >
-          {status.phase === "recording" ? "Stop" : "Try it"}
+          {status.phase === "recording" ? "Stop" : phone ? "Start" : "Try it"}
         </button>
       </div>
 
-      <h2>Shortcut</h2>
-      <Row title="Dictation shortcut" hint="Works in any app.">
-        <ShortcutField
-          value={settings.shortcut}
-          os={os}
-          onChange={(shortcut) => save({ ...settings, shortcut })}
-        />
-      </Row>
-      <Row
-        title="Shortcut mode"
-        hint="Hold to talk, or tap to start and tap to stop."
-      >
-        <select
-          value={settings.shortcut_mode}
-          onChange={(e) =>
-            save({
-              ...settings,
-              shortcut_mode: e.target.value as Settings["shortcut_mode"],
-            })
-          }
-        >
-          <option value="hold">Hold</option>
-          <option value="toggle">Tap</option>
-        </select>
-      </Row>
+      {!phone && (
+        <>
+          <h2>Shortcut</h2>
+          <Row title="Dictation shortcut" hint="Works in any app.">
+            <ShortcutField
+              value={settings.shortcut}
+              os={os}
+              onChange={(shortcut) => save({ ...settings, shortcut })}
+            />
+          </Row>
+          <Row
+            title="Shortcut mode"
+            hint="Hold to talk, or tap to start and tap to stop."
+          >
+            <select
+              value={settings.shortcut_mode}
+              onChange={(e) =>
+                save({
+                  ...settings,
+                  shortcut_mode: e.target.value as Settings["shortcut_mode"],
+                })
+              }
+            >
+              <option value="hold">Hold</option>
+              <option value="toggle">Tap</option>
+            </select>
+          </Row>
+        </>
+      )}
 
       <h2>Input and output</h2>
       <Row title="Microphone">
@@ -722,26 +762,30 @@ function General({
           ))}
         </select>
       </Row>
-      <Row
-        title="Paste at the cursor"
-        hint="Off: the text is only copied to the clipboard."
-      >
-        <Toggle
-          checked={settings.paste}
-          onChange={(paste) => save({ ...settings, paste })}
-        />
-      </Row>
-      <Row
-        title="Keep my clipboard"
-        hint="Put back what was on the clipboard after pasting."
-      >
-        <Toggle
-          checked={settings.restore_clipboard}
-          onChange={(restore_clipboard) =>
-            save({ ...settings, restore_clipboard })
-          }
-        />
-      </Row>
+      {!phone && (
+        <>
+          <Row
+            title="Paste at the cursor"
+            hint="Off: the text is only copied to the clipboard."
+          >
+            <Toggle
+              checked={settings.paste}
+              onChange={(paste) => save({ ...settings, paste })}
+            />
+          </Row>
+          <Row
+            title="Keep my clipboard"
+            hint="Put back what was on the clipboard after pasting."
+          >
+            <Toggle
+              checked={settings.restore_clipboard}
+              onChange={(restore_clipboard) =>
+                save({ ...settings, restore_clipboard })
+              }
+            />
+          </Row>
+        </>
+      )}
 
       <h2>Language</h2>
       <Row title="I speak" hint={language?.hint || undefined}>
@@ -1068,8 +1112,8 @@ function About({ info }: { info: AppInfo }) {
       <h1>About Kem Cho</h1>
       <p>
         Kem Cho (“how are you?” in Gujarati) is private voice dictation. Speech
-        is transcribed on this computer with OpenAI's Whisper running in
-        whisper.cpp; audio never leaves your machine.
+        is transcribed on this device with OpenAI's Whisper running in
+        whisper.cpp; audio never leaves it.
       </p>
       <Row title="Version">{info.version}</Row>
       <Row title="Data folder" hint="Settings, history and models.">
@@ -1077,8 +1121,8 @@ function About({ info }: { info: AppInfo }) {
       </Row>
       <h2>Coming next</h2>
       <ul>
-        <li>Voice agent: ask a local LLM and hear the answer spoken back.</li>
-        <li>Gujarati and Hindi dictation.</li>
+        <li>Text that appears while you speak.</li>
+        <li>A Kem Cho keyboard for dictating straight into phone apps.</li>
       </ul>
       <p className="muted">
         Inspired by <a href="https://github.com/anomalyco/hex">Hex</a> (MIT).

@@ -32,6 +32,10 @@ Download: [latest release](https://github.com/montooshah/kem-cho/releases/latest
   ask a question out loud, “Kem cho, write …” to have the text written and
   pasted, or select text and say “Kem cho, make this formal” to rewrite it in
   place. Turn them off on the Agent page.
+- Android and iOS apps: tap Start, speak, and tap Stop. The phone transcribes
+  on the device and copies the text. The agent connects to Ollama on your
+  computer over Wi-Fi, and replies are shown but not spoken yet. Shortcuts,
+  pasting into other apps and selection rewrites are desktop only.
 - A browser version ([try it](https://kem-cho.onrender.com/try.html), source in
   [`site/try.html`](site/try.html)) that runs Whisper in the tab with
   transformers.js.
@@ -42,7 +46,7 @@ Download: [latest release](https://github.com/montooshah/kem-cho/releases/latest
 | --- | --- |
 | `crates/kemcho-core` | Audio capture, resampling, VAD, Whisper, models, clean-up, settings, history, Ollama agent (`agent`), speech output (`tts`) |
 | `crates/kemcho-cli` | `kemcho` command-line tool |
-| `app/` | Tauri 2 desktop app (React front end, Rust in `app/src-tauri`) |
+| `app/` | Tauri 2 app for desktop and phones (React front end, Rust in `app/src-tauri`, Android project in `app/src-tauri/gen/android`) |
 | `site/` | Landing page and browser demo, deployed to [Render](https://kem-cho.onrender.com) (`render.yaml`) |
 
 ## Develop
@@ -61,6 +65,16 @@ cargo run -p kemcho-cli -- ask "What is the capital of Gujarat?"
 cargo run -p kemcho-cli -- chat --seconds 5   # speak a question, hear the answer
 ```
 
+Android needs JDK 17, the Android SDK with NDK 27, the Rust
+`aarch64-linux-android` target, and `NDK_HOME` plus
+`BINDGEN_EXTRA_CLANG_ARGS=--sysroot=$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot`
+set. iOS needs a Mac with Xcode.
+
+```sh
+npm run tauri android build -- --apk --target aarch64
+npm run tauri ios init && npm run tauri ios build -- --target aarch64-sim
+```
+
 The agent needs Ollama running with a model pulled, e.g.
 `ollama pull llama3.2:3b` (the app's Agent page can download it too).
 
@@ -70,7 +84,13 @@ than the platform data folder.
 ## Release
 
 Push a `v*` tag. The Release workflow builds macOS (Apple silicon and Intel),
-Windows and Linux installers and attaches them to a draft GitHub Release.
+Windows and Linux installers, an Android APK (arm64) and an iOS simulator app
+(Apple silicon Macs), and attaches them to a draft GitHub Release.
+
+The APK is signed with the `ANDROID_KEYSTORE` (base64 of a keystore whose key
+alias is `kemcho`) and `ANDROID_KEY_PASSWORD` repository secrets. Without them
+it gets a one-off key, so each release must be uninstalled before installing
+the next. iPhone builds need an Apple Developer account and aren't built yet.
 
 ## Roadmap
 

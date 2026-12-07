@@ -1,0 +1,9 @@
+{
+  "identifier": "app.kemcho",
+  "app": {
+    "windows": [{ "label": "main", "title": "Kem Cho" }]
+  },
+  "bundle": {
+    "android": { "minSdkVersion": 26 }
+  }
+}

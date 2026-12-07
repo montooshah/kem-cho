@@ -1,6 +1,7 @@
-//! Kem Cho's desktop app: a tray app with a global hold-to-talk shortcut
-//! that records, transcribes locally, and pastes at the cursor, plus an
-//! agent shortcut that answers spoken questions out loud.
+//! Kem Cho's app. On computers it is a tray app with a global hold-to-talk
+//! shortcut that records, transcribes locally, and pastes at the cursor,
+//! plus an agent shortcut that answers spoken questions out loud. On phones
+//! the same pipeline runs from buttons in the app and copies the text.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -11,16 +12,24 @@ use kemcho_core::agent::Conversation;
 use kemcho_core::history::{self, Entry, History};
 use kemcho_core::intent::{self, Intent};
 use kemcho_core::models::{self, Model};
-use kemcho_core::settings::{Settings, ShortcutMode};
+use kemcho_core::settings::Settings;
+#[cfg(desktop)]
+use kemcho_core::settings::ShortcutMode;
 use kemcho_core::transcribe::Options;
 use kemcho_core::{Transcriber, audio, languages, postprocess, vad};
 use serde::Serialize;
+#[cfg(desktop)]
 use tauri::menu::{Menu, MenuItem};
+#[cfg(desktop)]
 use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, State, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, State};
+#[cfg(desktop)]
+use tauri::{PhysicalPosition, WindowEvent};
+#[cfg(desktop)]
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 mod agent;
+#[cfg_attr(mobile, path = "paste_mobile.rs")]
 mod paste;
 mod write;
 
@@ -90,6 +99,12 @@ fn set_phase(app: &AppHandle, phase: Phase) {
 
 fn emit_status(app: &AppHandle, phase: Phase, message: Option<String>) {
     let _ = app.emit("status", Status { phase, message });
+    #[cfg(desktop)]
+    show_progress(app, phase);
+}
+
+#[cfg(desktop)]
+fn show_progress(app: &AppHandle, phase: Phase) {
     if let Some(tray) = app.tray_by_id("main") {
         let tip = match phase {
             Phase::Idle => "Kem Cho",
@@ -110,6 +125,7 @@ fn emit_status(app: &AppHandle, phase: Phase, message: Option<String>) {
     }
 }
 
+#[cfg(desktop)]
 fn place_hud(hud: &tauri::WebviewWindow) {
     let Ok(Some(monitor)) = hud.primary_monitor() else {
         return;
@@ -122,7 +138,9 @@ fn place_hud(hud: &tauri::WebviewWindow) {
     let _ = hud.set_position(PhysicalPosition::new(x, y));
 }
 
+#[cfg_attr(mobile, allow(unused_variables))]
 fn show_main(app: &AppHandle) {
+    #[cfg(desktop)]
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
         let _ = w.unminimize();
@@ -374,6 +392,7 @@ fn keep(app: &AppHandle, text: String, heard: &Heard) -> anyhow::Result<Entry> {
     Ok(entry)
 }
 
+#[cfg(desktop)]
 fn on_shortcut(app: &AppHandle, shortcut: &Shortcut, pressed: bool) {
     let state = app.state::<AppState>();
     let (hold, agent_shortcut) = {
@@ -401,12 +420,14 @@ fn on_shortcut(app: &AppHandle, shortcut: &Shortcut, pressed: bool) {
     }
 }
 
+#[cfg(desktop)]
 fn parse_shortcut(accelerator: &str) -> Result<Shortcut, String> {
     accelerator
         .parse()
         .map_err(|e| format!("`{accelerator}` is not a valid shortcut: {e}"))
 }
 
+#[cfg(desktop)]
 fn register_shortcuts(app: &AppHandle, settings: &Settings) -> Result<(), String> {
     let dictate = parse_shortcut(&settings.shortcut)?;
     let agent = parse_shortcut(&settings.agent_shortcut)?;
@@ -450,6 +471,7 @@ fn save_settings(
     settings: Settings,
 ) -> Result<Settings, String> {
     let previous = state.settings.lock().unwrap().clone();
+    #[cfg(desktop)]
     if (previous.shortcut != settings.shortcut
         || previous.agent_shortcut != settings.agent_shortcut)
         && let Err(err) = register_shortcuts(&app, &settings)
@@ -481,6 +503,11 @@ fn save_settings(
     Ok(settings)
 }
 
+#[cfg(mobile)]
+#[tauri::command]
+fn suspend_shortcut() {}
+
+#[cfg(desktop)]
 #[tauri::command]
 fn suspend_shortcut(app: AppHandle, state: State<AppState>, suspended: bool) -> Result<(), String> {
     if suspended {
@@ -637,15 +664,12 @@ fn app_info() -> serde_json::Value {
     })
 }
 
-pub fn run() {
-    let _ = tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "kem_cho_lib=info,kemcho_core=info,whisper_rs=warn".into()),
-        )
-        .try_init();
-    whisper_rs::install_logging_hooks();
-
+fn build_state(app: &AppHandle) -> AppState {
+    #[cfg(mobile)]
+    match app.path().app_data_dir() {
+        Ok(dir) => kemcho_core::paths::set_data_dir(dir),
+        Err(err) => tracing::warn!("no app data folder: {err}"),
+    }
     let settings = Settings::load();
     let history = History::open()
         .inspect_err(|e| tracing::warn!("history unavailable: {e:#}"))
@@ -653,7 +677,7 @@ pub fn run() {
     if let Some(h) = &history {
         let _ = h.prune(settings.history_days);
     }
-    let state = AppState {
+    AppState {
         settings: Mutex::new(settings),
         session: Mutex::new(Session {
             phase: Phase::Idle,
@@ -663,12 +687,55 @@ pub fn run() {
         recorder: audio::Recorder::new(),
         transcriber: Mutex::new(None),
         history,
-        paster: Mutex::new(paste::Paster::default()),
+        paster: Mutex::new(paste::Paster::new(app)),
         conversation: Mutex::new(Conversation::default()),
         cancel: Arc::new(AtomicBool::new(false)),
-    };
+    }
+}
 
-    tauri::Builder::default()
+#[cfg(desktop)]
+fn build_tray(app: &tauri::App) -> tauri::Result<()> {
+    let open = MenuItem::with_id(app, "open", "Open Kem Cho", true, None::<&str>)?;
+    let dictate = MenuItem::with_id(app, "dictate", "Start / stop dictation", true, None::<&str>)?;
+    let ask = MenuItem::with_id(app, "ask", "Ask Kem Cho", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit Kem Cho", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open, &dictate, &ask, &quit])?;
+    let mut tray = TrayIconBuilder::with_id("main")
+        .tooltip("Kem Cho")
+        .menu(&menu)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "open" => show_main(app),
+            "dictate" => {
+                let state = app.state::<AppState>();
+                toggle_dictation(app.clone(), state);
+            }
+            "ask" => {
+                let state = app.state::<AppState>();
+                toggle_agent(app.clone(), state);
+            }
+            "quit" => app.exit(0),
+            _ => {}
+        });
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(icon.clone());
+    }
+    tray.build(app)?;
+    Ok(())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "kem_cho_lib=info,kemcho_core=info,whisper_rs=warn".into()),
+        )
+        .try_init();
+    whisper_rs::install_logging_hooks();
+
+    let builder = tauri::Builder::default();
+    #[cfg(desktop)]
+    let builder = builder
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             show_main(app)
         }))
@@ -679,45 +746,6 @@ pub fn run() {
                 })
                 .build(),
         )
-        .manage(state)
-        .setup(|app| {
-            let handle = app.handle().clone();
-            let open = MenuItem::with_id(app, "open", "Open Kem Cho", true, None::<&str>)?;
-            let dictate =
-                MenuItem::with_id(app, "dictate", "Start / stop dictation", true, None::<&str>)?;
-            let ask = MenuItem::with_id(app, "ask", "Ask Kem Cho", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "Quit Kem Cho", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open, &dictate, &ask, &quit])?;
-            let mut tray = TrayIconBuilder::with_id("main")
-                .tooltip("Kem Cho")
-                .menu(&menu)
-                .on_menu_event(|app, event| match event.id.as_ref() {
-                    "open" => show_main(app),
-                    "dictate" => {
-                        let state = app.state::<AppState>();
-                        toggle_dictation(app.clone(), state);
-                    }
-                    "ask" => {
-                        let state = app.state::<AppState>();
-                        toggle_agent(app.clone(), state);
-                    }
-                    "quit" => app.exit(0),
-                    _ => {}
-                });
-            if let Some(icon) = app.default_window_icon() {
-                tray = tray.icon(icon.clone());
-            }
-            if let Err(err) = tray.build(app) {
-                tracing::warn!("no tray icon: {err}");
-            }
-
-            let settings = handle.state::<AppState>().settings.lock().unwrap().clone();
-            if let Err(err) = register_shortcuts(&handle, &settings) {
-                tracing::warn!("{err}");
-            }
-            preload(&handle);
-            Ok(())
-        })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event
                 && window.label() == "main"
@@ -725,6 +753,26 @@ pub fn run() {
                 api.prevent_close();
                 let _ = window.hide();
             }
+        });
+    #[cfg(mobile)]
+    let builder = builder.plugin(tauri_plugin_clipboard_manager::init());
+
+    builder
+        .setup(|app| {
+            let handle = app.handle().clone();
+            app.manage(build_state(&handle));
+            #[cfg(desktop)]
+            {
+                if let Err(err) = build_tray(app) {
+                    tracing::warn!("no tray icon: {err}");
+                }
+                let settings = handle.state::<AppState>().settings.lock().unwrap().clone();
+                if let Err(err) = register_shortcuts(&handle, &settings) {
+                    tracing::warn!("{err}");
+                }
+            }
+            preload(&handle);
+            Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             get_settings,

@@ -1,0 +1,6 @@
+{
+  "identifier": "app.kemcho",
+  "app": {
+    "windows": [{ "label": "main", "title": "Kem Cho" }]
+  }
+}

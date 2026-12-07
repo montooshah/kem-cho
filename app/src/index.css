@@ -158,3 +158,23 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: 
 .bubble.kem { align-self: flex-start; background: var(--panel); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
 .bubble.error { color: #b3261e; }
 textarea.personality { width: 100%; box-sizing: border-box; font: inherit; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); resize: vertical; margin-bottom: 8px; }
+
+/* Phones and narrow windows: tabs across the top, controls under their labels. */
+@media (max-width: 640px) {
+  .shell { flex-direction: column; height: 100dvh; padding-top: env(safe-area-inset-top); }
+  .sidebar {
+    width: auto; flex-direction: row; align-items: center; gap: 4px; padding: 8px 12px;
+    border-right: none; border-bottom: 1px solid var(--line); overflow-x: auto; flex-shrink: 0;
+  }
+  .brand { padding: 4px 8px 4px 0; }
+  .brand span, .sidebar-foot { display: none; }
+  .nav { white-space: nowrap; }
+  .content { padding: 16px 16px calc(32px + env(safe-area-inset-bottom)); }
+  .hero { flex-direction: column; align-items: stretch; }
+  .row { flex-wrap: wrap; }
+  .row-control { flex-shrink: 1; max-width: 100%; }
+  .row-control select, .row-control input { max-width: 100%; }
+  .banner { flex-direction: column; align-items: stretch; }
+  .replacement { grid-template-columns: 1fr auto; }
+  .bubble { max-width: 90%; }
+}
