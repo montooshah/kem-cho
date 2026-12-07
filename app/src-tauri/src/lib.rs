@@ -672,13 +672,12 @@ fn allow_recording() {
     // SAFETY: the shared session is a process-wide singleton and the category is a system constant.
     unsafe {
         let session = AVAudioSession::sharedInstance();
+        // Only the category: iOS activates the session when recording starts, so other apps'
+        // audio keeps playing until then.
         if let Some(category) = AVAudioSessionCategoryPlayAndRecord {
             if let Err(err) = session.setCategory_error(category) {
                 tracing::warn!("audio session category: {err:?}");
             }
-        }
-        if let Err(err) = session.setActive_error(true) {
-            tracing::warn!("audio session: {err:?}");
         }
     }
 }
