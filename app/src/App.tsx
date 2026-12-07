@@ -538,7 +538,7 @@ function Agent({
         title="Ollama address"
         hint={
           phone
-            ? "Ollama runs on your computer. Enter its Wi-Fi address, e.g. http://192.168.1.20:11434, and start Ollama with OLLAMA_HOST=0.0.0.0."
+            ? "Ollama runs on your computer. Enter its Wi-Fi address, e.g. http://192.168.1.20:11434, and start Ollama with OLLAMA_HOST=0.0.0.0. Use only on a Wi-Fi network you trust: the connection is not encrypted."
             : "Change only if Ollama runs on another port."
         }
       >
