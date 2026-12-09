@@ -32,11 +32,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
-      # A cached CMake build from another NDK path makes CMake reset its cache and drop
-      # whisper.cpp's -D options, so keep caches per NDK.
       - uses: Swatinem/rust-cache@v2
         with:
           key: ndk-${{ env.NDK_VERSION }}
+      # Re-running CMake on a cached whisper.cpp build makes it reset its cache and drop
+      # whisper-rs-sys's -D options ("tests is not an existing directory"), so always build it fresh.
+      - name: Drop the cached whisper.cpp build
+        run: rm -rf target/aarch64-linux-android/release/{build,.fingerprint}/whisper-rs-sys*
       - uses: actions/setup-node@v4
         with:
           node-version: 22
