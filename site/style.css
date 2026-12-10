@@ -15,6 +15,7 @@ nav a { margin-left:18px; color:var(--muted); text-decoration:none; }
 .hero p { font-size:19px; color:var(--muted); max-width:600px; margin:0 auto 28px; }
 .btn { display:inline-block; padding:12px 22px; border-radius:10px; font-weight:600; text-decoration:none; border:1px solid var(--line); color:inherit; background:var(--panel); cursor:pointer; font:inherit; }
 .btn.primary { background:linear-gradient(135deg,var(--accent),var(--accent-2)); color:#fff; border:none; }
+#rec { touch-action:none; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
 .btn:disabled { opacity:.5; cursor:default; }
 .ctas { display:flex; gap:12px; justify-content:center; flex-wrap:wrap; }
 .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:16px; padding:32px 0; }

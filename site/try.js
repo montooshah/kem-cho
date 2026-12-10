@@ -10,8 +10,14 @@ const out = $('out');
 const level = $('level');
 
 let transcriber;
+const IDLE = 'Hold or tap to talk';
+const TAP_MS = 350;
+
 let recording = null;
-let held = false;
+let pending = false;
+let stopAsked = false;
+let latched = false;
+let pressedAt = 0;
 
 function say(text) {
   status.textContent = text;
@@ -25,8 +31,18 @@ async function pickDevice() {
   return 'wasm';
 }
 
+async function isCached() {
+  try {
+    const cache = await caches.open('transformers-cache');
+    return (await cache.keys()).some((r) => r.url.includes(`${MODEL}/`) && r.url.endsWith('.onnx'));
+  } catch {
+    return false;
+  }
+}
+
 async function load() {
   const device = await pickDevice();
+  const cached = await isCached();
   const progress = {};
   const options = {
     device,
@@ -35,27 +51,34 @@ async function load() {
       if (p.status !== 'progress' || !p.total) return;
       progress[p.file] = [p.loaded, p.total];
       const [done, total] = Object.values(progress).reduce((a, b) => [a[0] + b[0], a[1] + b[1]], [0, 0]);
-      say(`Downloading model ${Math.round((done / total) * 100)}%`);
+      say(`${cached ? 'Loading saved model' : 'Downloading model'} ${Math.round((done / total) * 100)}%`);
     },
   };
-  say('Downloading model…');
+  say(cached ? 'Loading saved model…' : 'Downloading model…');
+  // Asks the browser not to clear the saved model when the phone runs low on space.
+  navigator.storage?.persist?.().catch(() => {});
   transcriber = await pipeline('automatic-speech-recognition', MODEL, options);
   rec.disabled = false;
-  rec.textContent = 'Hold to talk';
+  rec.textContent = IDLE;
   say(`Ready (${device === 'webgpu' ? 'GPU' : 'CPU'})`);
 }
 
 async function start() {
-  if (held || recording || rec.disabled) return;
-  held = true;
+  if (pending || recording || rec.disabled) return;
+  pending = true;
+  stopAsked = false;
+  // Created and resumed inside the press, so iOS Safari lets it run.
+  const ctx = new AudioContext();
+  ctx.resume();
   let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
   } catch (e) {
-    held = false;
+    pending = false;
+    latched = false;
+    ctx.close();
     return say(`Microphone unavailable: ${e.message}`);
   }
-  const ctx = new AudioContext({ sampleRate: 16000 });
   const source = ctx.createMediaStreamSource(stream);
   const node = ctx.createScriptProcessor(4096, 1, 1);
   const chunks = [];
@@ -69,28 +92,35 @@ async function start() {
   source.connect(node);
   node.connect(ctx.destination);
   recording = { stream, ctx, node, chunks };
-  rec.textContent = 'Listening… let go to finish';
+  pending = false;
+  rec.textContent = latched ? 'Listening… tap to finish' : 'Listening…';
   say('');
-  if (!held) stop();
+  if (stopAsked) stop();
 }
 
 async function stop() {
-  held = false;
+  latched = false;
+  if (pending) {
+    stopAsked = true;
+    return;
+  }
   if (!recording) return;
   const { stream, ctx, node, chunks } = recording;
   recording = null;
   node.disconnect();
   stream.getTracks().forEach((t) => t.stop());
+  const rate = ctx.sampleRate;
   await ctx.close();
   level.style.width = '0';
-  rec.textContent = 'Hold to talk';
-  const audio = new Float32Array(chunks.reduce((n, c) => n + c.length, 0));
+  rec.textContent = IDLE;
+  let audio = new Float32Array(chunks.reduce((n, c) => n + c.length, 0));
   let offset = 0;
   for (const c of chunks) {
     audio.set(c, offset);
     offset += c.length;
   }
-  if (audio.length < 16000 * 0.3) return say('Too short. Hold while you speak.');
+  if (audio.length < rate * 0.3) return say('Too short. Hold while you speak.');
+  if (rate !== 16000) audio = await resample(audio, rate);
   say('Transcribing…');
   rec.disabled = true;
   const started = performance.now();
@@ -106,6 +136,34 @@ async function stop() {
   }
 }
 
+async function resample(samples, rate) {
+  const offline = new OfflineAudioContext(1, Math.ceil((samples.length * 16000) / rate), 16000);
+  const buffer = offline.createBuffer(1, samples.length, rate);
+  buffer.copyToChannel(samples, 0);
+  const source = offline.createBufferSource();
+  source.buffer = buffer;
+  source.connect(offline.destination);
+  source.start();
+  return (await offline.startRendering()).getChannelData(0);
+}
+
+// Hold to talk, or tap once to start and again to stop.
+function press() {
+  if (latched) return stop();
+  pressedAt = performance.now();
+  start();
+}
+
+function release() {
+  if (latched || (!pending && !recording)) return;
+  if (pending || performance.now() - pressedAt < TAP_MS) {
+    latched = true;
+    if (recording) rec.textContent = 'Listening… tap to finish';
+    return;
+  }
+  stop();
+}
+
 function cleanup(text) {
   return text
     .replace(/\[[^\]]*\]|\([^)]*\)/g, ' ')
@@ -114,17 +172,23 @@ function cleanup(text) {
     .trim();
 }
 
-rec.addEventListener('pointerdown', start);
-rec.addEventListener('pointerup', stop);
-rec.addEventListener('pointerleave', stop);
+rec.addEventListener('pointerdown', (e) => {
+  if (e.button > 0) return;
+  e.preventDefault();
+  rec.setPointerCapture(e.pointerId);
+  press();
+});
+rec.addEventListener('pointerup', release);
+rec.addEventListener('pointercancel', stop);
+rec.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('keydown', (e) => {
   if (e.code === 'Space' && document.activeElement !== out && !e.repeat) {
     e.preventDefault();
-    start();
+    press();
   }
 });
 document.addEventListener('keyup', (e) => {
-  if (e.code === 'Space' && document.activeElement !== out) stop();
+  if (e.code === 'Space' && document.activeElement !== out) release();
 });
 $('copy').addEventListener('click', () => navigator.clipboard.writeText(out.value));
 
