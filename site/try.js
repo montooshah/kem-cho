@@ -31,8 +31,18 @@ async function pickDevice() {
   return 'wasm';
 }
 
+async function isCached() {
+  try {
+    const cache = await caches.open('transformers-cache');
+    return (await cache.keys()).some((r) => r.url.includes(`${MODEL}/`) && r.url.endsWith('.onnx'));
+  } catch {
+    return false;
+  }
+}
+
 async function load() {
   const device = await pickDevice();
+  const cached = await isCached();
   const progress = {};
   const options = {
     device,
@@ -41,10 +51,12 @@ async function load() {
       if (p.status !== 'progress' || !p.total) return;
       progress[p.file] = [p.loaded, p.total];
       const [done, total] = Object.values(progress).reduce((a, b) => [a[0] + b[0], a[1] + b[1]], [0, 0]);
-      say(`Downloading model ${Math.round((done / total) * 100)}%`);
+      say(`${cached ? 'Loading saved model' : 'Downloading model'} ${Math.round((done / total) * 100)}%`);
     },
   };
-  say('Downloading model…');
+  say(cached ? 'Loading saved model…' : 'Downloading model…');
+  // Asks the browser not to clear the saved model when the phone runs low on space.
+  navigator.storage?.persist?.().catch(() => {});
   transcriber = await pipeline('automatic-speech-recognition', MODEL, options);
   rec.disabled = false;
   rec.textContent = IDLE;
