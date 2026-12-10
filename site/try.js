@@ -167,7 +167,7 @@ rec.addEventListener('pointerdown', (e) => {
   press();
 });
 rec.addEventListener('pointerup', release);
-rec.addEventListener('pointercancel', release);
+rec.addEventListener('pointercancel', stop);
 rec.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('keydown', (e) => {
   if (e.code === 'Space' && document.activeElement !== out && !e.repeat) {
