@@ -199,7 +199,10 @@ mod tests {
             (s.language, s.model)
         };
         assert_eq!(fix("auto", "small"), ("en".into(), "small".into()));
-        assert_eq!(fix("gu-en", "base.en"), ("gu-en".into(), "tinyasr-gu".into()));
+        assert_eq!(
+            fix("gu-en", "base.en"),
+            ("gu-en".into(), "tinyasr-gu".into())
+        );
         assert_eq!(fix("gu", "small"), ("gu".into(), "small".into()));
         assert_eq!(fix("en", "hi-small"), ("en".into(), DEFAULT_MODEL.into()));
         assert_eq!(fix("xx", "nope"), ("en".into(), DEFAULT_MODEL.into()));
