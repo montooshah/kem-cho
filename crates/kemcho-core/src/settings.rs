@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 
 use crate::models::DEFAULT_MODEL;
 use crate::postprocess::Replacement;
-use crate::{agent, languages, models, paths, postprocess, tts};
+use crate::{agent, languages, models, paths, postprocess};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -65,7 +65,7 @@ impl Default for Settings {
             agent_shortcut: "CommandOrControl+Shift+K".into(),
             agent_model: agent::DEFAULT_MODEL.into(),
             ollama_url: agent::DEFAULT_URL.into(),
-            agent_voice: tts::DEFAULT_VOICE.into(),
+            agent_voice: agent::DEFAULT_VOICE.into(),
             speak_replies: true,
             agent_personality: String::new(),
             agent_commands: true,
@@ -199,7 +199,10 @@ mod tests {
             (s.language, s.model)
         };
         assert_eq!(fix("auto", "small"), ("en".into(), "small".into()));
-        assert_eq!(fix("gu-en", "base.en"), ("gu-en".into(), "gu-small".into()));
+        assert_eq!(
+            fix("gu-en", "base.en"),
+            ("gu-en".into(), "tinyasr-gu".into())
+        );
         assert_eq!(fix("gu", "small"), ("gu".into(), "small".into()));
         assert_eq!(fix("en", "hi-small"), ("en".into(), DEFAULT_MODEL.into()));
         assert_eq!(fix("xx", "nope"), ("en".into(), DEFAULT_MODEL.into()));

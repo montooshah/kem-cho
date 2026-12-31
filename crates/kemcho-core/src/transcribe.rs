@@ -1,18 +1,21 @@
-use std::ffi::c_void;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use anyhow::{Context, Result};
-use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
+use anyhow::Result;
+use serde::Serialize;
 
-use crate::models::Model;
-use crate::{SAMPLE_RATE, languages};
+use crate::models::{Engine, Model};
+use crate::tiny::Tiny;
+#[cfg(feature = "whisper")]
+use crate::whisper::Whisper;
+use crate::{languages, wav};
 
 pub struct Options<'a> {
-    /// A dictation language such as `hi-en`, or a Whisper code such as `gu` or `auto`.
+    /// A dictation language such as `hi-en`, or a code such as `gu` (Whisper also takes `auto`).
     pub language: &'a str,
-    /// Names and terms Whisper should prefer.
+    /// Names and terms the model should prefer.
     pub vocabulary: &'a [String],
+    /// For Whisper; TinyASR picks its threads when it loads.
     pub threads: Option<i32>,
 }
 
@@ -26,14 +29,33 @@ impl Default for Options<'_> {
     }
 }
 
+/// A word and when it was said, in seconds from the start of the audio.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Word {
+    pub text: String,
+    pub start: f64,
+    pub end: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Transcript {
     pub text: String,
+    /// Word times, from TinyASR only; empty with Whisper.
+    pub words: Vec<Word>,
+    /// The language the model was told to expect.
+    pub language: String,
     pub elapsed_ms: u64,
 }
 
-/// A loaded Whisper model. Loading takes a moment, so keep one around.
+enum Loaded {
+    #[cfg(feature = "whisper")]
+    Whisper(Whisper),
+    TinyAsr(Box<Tiny>),
+}
+
+/// A loaded speech model. Loading takes a moment, so keep one around.
 pub struct Transcriber {
-    ctx: WhisperContext,
+    loaded: Loaded,
     pub model: &'static Model,
 }
 
@@ -43,185 +65,77 @@ impl Transcriber {
     }
 
     /// Loads `model`'s settings with weights from another file, for evaluation.
+    /// TinyASR expects its speech detector next to that file.
     pub fn load_file(model: &'static Model, path: &Path) -> Result<Self> {
-        let path_str = path.to_str().context("model path is not UTF-8")?;
-        let ctx = WhisperContext::new_with_params(path_str, WhisperContextParameters::default())
-            .with_context(|| format!("loading {}", path.display()))?;
-        Ok(Self { ctx, model })
+        let loaded = match model.engine {
+            #[cfg(feature = "whisper")]
+            Engine::Whisper => Loaded::Whisper(Whisper::load(model, path)?),
+            #[cfg(not(feature = "whisper"))]
+            Engine::Whisper => anyhow::bail!("{} needs a build with Whisper", model.label),
+            Engine::TinyAsr => Loaded::TinyAsr(Box::new(Tiny::load(model, path)?)),
+        };
+        Ok(Self { loaded, model })
     }
 
     /// Transcribes 16 kHz mono audio.
     pub fn transcribe(&self, samples: &[f32], opts: &Options) -> Result<Transcript> {
         let started = Instant::now();
-        let pieces = if self.model.no_timestamps {
-            split_at_pauses(samples, CHUNK_SECONDS * SAMPLE_RATE as usize)
-        } else {
-            vec![samples]
-        };
-        let mut text = String::new();
-        for piece in pieces {
-            let piece = self.decode(piece, opts)?;
-            if !piece.is_empty() {
-                if !text.is_empty() {
-                    text.push(' ');
-                }
-                text.push_str(&piece);
+        let language = self.language(opts);
+        let (text, words) = match &self.loaded {
+            #[cfg(feature = "whisper")]
+            Loaded::Whisper(w) => (w.transcribe(samples, language, opts)?, Vec::new()),
+            Loaded::TinyAsr(t) => {
+                t.transcribe(std::iter::once(Ok(samples)), language, opts, |_| {})?
             }
-        }
+        };
         Ok(Transcript {
             text,
+            words,
+            language: language.into(),
             elapsed_ms: started.elapsed().as_millis() as u64,
         })
     }
 
-    fn decode(&self, samples: &[f32], opts: &Options) -> Result<String> {
-        // whisper.cpp refuses clips shorter than one second; pad with silence.
-        let min = SAMPLE_RATE as usize + SAMPLE_RATE as usize / 10;
-        let mut audio = samples.to_vec();
-        if audio.len() < min {
-            audio.resize(min, 0.0);
-        }
+    /// Transcribes a WAV file of any length. TinyASR reads it a second at a
+    /// time, so memory use stays level; Whisper needs the whole file at once.
+    /// `progress(done, total)` is in seconds of audio.
+    pub fn transcribe_wav(
+        &self,
+        path: &Path,
+        opts: &Options,
+        mut progress: impl FnMut(f32, f32),
+    ) -> Result<Transcript> {
+        let started = Instant::now();
+        let reader = wav::Seconds::open(path)?;
+        let total = reader.duration();
+        let mut transcript = match &self.loaded {
+            #[cfg(feature = "whisper")]
+            Loaded::Whisper(_) => self.transcribe(&wav::read_16k_mono(path)?, opts)?,
+            Loaded::TinyAsr(t) => {
+                let language = self.language(opts);
+                let (text, words) = t.transcribe(reader, language, opts, |done| {
+                    progress(done.min(total), total)
+                })?;
+                Transcript {
+                    text,
+                    words,
+                    language: language.into(),
+                    elapsed_ms: 0,
+                }
+            }
+        };
+        progress(total, total);
+        transcript.elapsed_ms = started.elapsed().as_millis() as u64;
+        Ok(transcript)
+    }
 
-        let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
+    /// The model's code for the wanted language, or its first language when it lacks that one.
+    fn language<'a>(&self, opts: &Options<'a>) -> &'a str {
         let wanted = languages::find(opts.language).map_or(opts.language, |l| l.whisper);
-        let language = if self.model.supports(wanted) {
+        if self.model.supports(wanted) {
             wanted
         } else {
             self.model.languages[0]
-        };
-        params.set_language(Some(language));
-        params.set_no_timestamps(self.model.no_timestamps);
-        params.set_translate(false);
-        params.set_no_context(true);
-        params.set_single_segment(false);
-        params.set_suppress_blank(true);
-        params.set_print_special(false);
-        params.set_print_progress(false);
-        params.set_print_realtime(false);
-        params.set_print_timestamps(false);
-        let threads = opts.threads.unwrap_or_else(|| {
-            std::thread::available_parallelism()
-                .map(|n| n.get().min(8) as i32)
-                .unwrap_or(4)
-        });
-        params.set_n_threads(threads);
-        let prompt = vocabulary_prompt(opts.vocabulary);
-        if !prompt.is_empty() {
-            params.set_initial_prompt(&prompt);
         }
-
-        // A model stuck repeating itself can decode for minutes; give up and keep what it has.
-        let seconds = audio.len() as f32 / SAMPLE_RATE as f32;
-        let budget = Duration::from_secs(20) + Duration::from_secs_f32(3.0 * seconds);
-        let deadline = Instant::now() + budget;
-        // SAFETY: `deadline` outlives `state.full`, the only caller of the callback.
-        unsafe {
-            params.set_abort_callback(Some(past_deadline));
-            params.set_abort_callback_user_data(&deadline as *const Instant as *mut c_void);
-        }
-
-        let mut state = self.ctx.create_state().context("creating Whisper state")?;
-        if let Err(err) = state.full(params, &audio) {
-            if Instant::now() <= deadline {
-                return Err(err).context("running Whisper");
-            }
-            tracing::warn!("Whisper took longer than {budget:?}; keeping its partial text");
-        }
-        let mut text = String::new();
-        for segment in state.as_iter() {
-            let piece = segment.to_str_lossy()?;
-            // The last token of a cut-off decode can end mid-character.
-            let piece = piece.trim().trim_end_matches('\u{FFFD}').trim();
-            if piece.is_empty() || is_non_speech(piece) {
-                continue;
-            }
-            if !text.is_empty() {
-                text.push(' ');
-            }
-            text.push_str(piece);
-        }
-        Ok(text)
-    }
-}
-
-unsafe extern "C" fn past_deadline(deadline: *mut c_void) -> bool {
-    // SAFETY: `decode` passes a pointer to an `Instant` that outlives the decode.
-    Instant::now() > unsafe { *(deadline as *const Instant) }
-}
-
-/// Longest piece a model without timestamps decodes at once: it stops after one
-/// window's worth of tokens, which long Indic sentences can exceed.
-const CHUNK_SECONDS: usize = 10;
-
-/// Splits audio longer than `max` samples at the quietest 100 ms in the
-/// second half of each `max`-long stretch.
-fn split_at_pauses(samples: &[f32], max: usize) -> Vec<&[f32]> {
-    const FRAME: usize = SAMPLE_RATE as usize / 10;
-    let mut pieces = Vec::new();
-    let mut rest = samples;
-    while rest.len() > max {
-        let cut = (max / 2..max - FRAME)
-            .step_by(FRAME / 2)
-            .min_by(|&a, &b| energy(&rest[a..a + FRAME]).total_cmp(&energy(&rest[b..b + FRAME])))
-            .map_or(max, |start| start + FRAME / 2);
-        pieces.push(&rest[..cut]);
-        rest = &rest[cut..];
-    }
-    pieces.push(rest);
-    pieces
-}
-
-fn energy(frame: &[f32]) -> f32 {
-    frame.iter().map(|s| s * s).sum()
-}
-
-fn vocabulary_prompt(words: &[String]) -> String {
-    let words: Vec<&str> = words
-        .iter()
-        .map(|w| w.trim())
-        .filter(|w| !w.is_empty() && !w.contains('\0'))
-        .collect();
-    if words.is_empty() {
-        String::new()
-    } else {
-        format!("Vocabulary: {}.", words.join(", "))
-    }
-}
-
-/// Whisper marks noise as `[BLANK_AUDIO]`, `(music)`, `*coughs*` and the like.
-pub fn is_non_speech(segment: &str) -> bool {
-    let s = segment.trim();
-    let wrapped = |open: char, close: char| s.starts_with(open) && s.ends_with(close);
-    wrapped('[', ']') || wrapped('(', ')') || wrapped('*', '*') || s == "♪" || s == "..."
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn filters_noise_markers() {
-        assert!(is_non_speech("[BLANK_AUDIO]"));
-        assert!(is_non_speech(" (upbeat music) "));
-        assert!(!is_non_speech("Hello (world) there"));
-    }
-
-    #[test]
-    fn builds_prompt() {
-        assert_eq!(vocabulary_prompt(&[]), "");
-        let words = vec!["Kem Cho".to_string(), " ".to_string(), "Tauri".to_string()];
-        assert_eq!(vocabulary_prompt(&words), "Vocabulary: Kem Cho, Tauri.");
-    }
-
-    #[test]
-    fn splits_long_audio_at_the_quietest_point() {
-        let rate = SAMPLE_RATE as usize;
-        let mut audio = vec![0.5f32; 25 * rate];
-        audio[7 * rate..7 * rate + rate / 5].fill(0.0);
-        let pieces = split_at_pauses(&audio, 10 * rate);
-        assert_eq!(pieces.iter().map(|p| p.len()).sum::<usize>(), audio.len());
-        assert!(pieces.iter().all(|p| p.len() <= 10 * rate));
-        assert!((7 * rate..7 * rate + rate / 5).contains(&pieces[0].len()));
-        assert_eq!(split_at_pauses(&audio[..rate], 10 * rate).len(), 1);
     }
 }

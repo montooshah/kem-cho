@@ -72,7 +72,7 @@ pub const VOICES: &[Voice] = &[
     },
 ];
 
-pub const DEFAULT_VOICE: &str = "en_US-lessac-medium";
+pub use crate::agent::DEFAULT_VOICE;
 /// Every bundled voice speaks at this rate.
 const PIPER_RATE: u32 = 22_050;
 

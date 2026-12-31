@@ -1,5 +1,5 @@
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
@@ -35,9 +35,12 @@ enum Command {
         /// en, hi, hi-en, gu or gu-en.
         #[arg(long)]
         language: Option<String>,
-        /// Print Whisper's text without clean-up steps.
+        /// Print the model's text without clean-up steps.
         #[arg(long)]
         raw: bool,
+        /// Print JSON with word times (TinyASR models), the model and the language.
+        #[arg(long, conflicts_with = "raw")]
+        json: bool,
     },
     /// Record from the microphone for a few seconds and transcribe it.
     Record {
@@ -107,7 +110,11 @@ fn main() -> Result<()> {
             model,
             language,
             raw,
+            json,
         } => {
+            if json {
+                return transcribe_json(&settings, model, language, &file);
+            }
             let samples = wav::read_16k_mono(&file)?;
             let text = run(&settings, model, language, &samples, raw)?;
             println!("{text}");
@@ -235,13 +242,53 @@ fn download(m: &'static models::Model) -> Result<()> {
     Ok(())
 }
 
-fn run(
+fn transcribe_json(
     settings: &Settings,
     model: Option<String>,
     language: Option<String>,
-    samples: &[f32],
-    raw: bool,
-) -> Result<String> {
+    file: &Path,
+) -> Result<()> {
+    let (transcriber, language) = load(settings, model, language)?;
+    let mut last = 0;
+    let out = transcriber.transcribe_wav(
+        file,
+        &Options {
+            language: &language,
+            vocabulary: &settings.vocabulary,
+            threads: None,
+        },
+        |done, total| {
+            let pct = (done * 100.0 / total.max(0.001)) as u32;
+            if pct != last {
+                last = pct;
+                eprint!("\rTranscribing {pct:>3}%");
+            }
+        },
+    )?;
+    eprintln!();
+    let m = transcriber.model;
+    println!(
+        "{}",
+        serde_json::json!({
+            "text": postprocess::process(&out.text, &settings.steps()),
+            "raw": out.text,
+            "words": out.words,
+            "language": out.language,
+            "engine": m.engine,
+            "model": m.id,
+            "model_sha256": m.sha256,
+            "elapsed_ms": out.elapsed_ms,
+        })
+    );
+    Ok(())
+}
+
+/// Loads the wanted model, downloading it if needed, and settles the language.
+fn load(
+    settings: &Settings,
+    model: Option<String>,
+    language: Option<String>,
+) -> Result<(Transcriber, String)> {
     let language = language.unwrap_or_else(|| settings.language.clone());
     // Without --model, use the saved model if it fits the language, else the language's default.
     let model = model.unwrap_or_else(|| {
@@ -256,10 +303,20 @@ fn run(
     if !m.is_installed() {
         download(m)?;
     }
+    Ok((Transcriber::load(m)?, language))
+}
+
+fn run(
+    settings: &Settings,
+    model: Option<String>,
+    language: Option<String>,
+    samples: &[f32],
+    raw: bool,
+) -> Result<String> {
     let Some(speech) = vad::trim(samples, vad::DEFAULT_MIN_RMS) else {
         bail!("no speech detected");
     };
-    let transcriber = Transcriber::load(m)?;
+    let (transcriber, language) = load(settings, model, language)?;
     let out = transcriber.transcribe(
         speech,
         &Options {
