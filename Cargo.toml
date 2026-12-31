@@ -1,6 +1,13 @@
 [workspace]
 resolver = "3"
 members = ["crates/kemcho-core", "crates/kemcho-cli", "app/src-tauri"]
+exclude = ["vendor"]
+
+# Speech recognition is unusably slow without optimization.
+[profile.dev.package.tinyasr]
+opt-level = 3
+# Its ARM kernels rely on wrapping arithmetic, as in release builds.
+overflow-checks = false
 
 [workspace.package]
 version = "0.3.0"

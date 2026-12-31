@@ -1112,8 +1112,8 @@ function About({ info }: { info: AppInfo }) {
       <h1>About Kem Cho</h1>
       <p>
         Kem Cho (“how are you?” in Gujarati) is private voice dictation. Speech
-        is transcribed on this device with OpenAI's Whisper running in
-        whisper.cpp; audio never leaves it.
+        is transcribed on this device with OpenAI's Whisper, running in
+        whisper.cpp, or Telegram's TinyASR; audio never leaves it.
       </p>
       <Row title="Version">{info.version}</Row>
       <Row title="Data folder" hint="Settings, history and models.">

@@ -91,6 +91,7 @@ export interface ModelInfo {
   languages: string[]
   source: string
   no_timestamps: boolean
+  engine: 'whisper' | 'tinyasr'
   description: string
   installed: boolean
 }

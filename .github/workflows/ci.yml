@@ -30,6 +30,8 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+      - name: Core alone, without Whisper or sound, on real speech
+        run: cargo test -p kemcho-core --no-default-features --locked -- --include-ignored
 
   mobile:
     uses: ./.github/workflows/mobile.yml

@@ -109,13 +109,15 @@ mod tests {
 
     #[test]
     fn heard_variants_wake_the_agent() {
-        // What base.en and small wrote for a spoken “Kem cho”.
+        // What base.en, small and TinyASR wrote for a spoken “Kem cho”.
         for text in [
             "Kem cho, what is the capital of Australia?",
             "Kim Cho, what is the capital of Australia?",
             "Ken Cho what is the capital of Australia?",
             "Camcho, what is the capital of Australia?",
             "Cam Cho, what is the capital of Australia?",
+            "Kemcho, what is the capital of Australia?",
+            "Kemchu, what is the capital of Australia?",
         ] {
             assert_eq!(
                 parse(text),

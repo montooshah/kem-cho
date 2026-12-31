@@ -2,7 +2,7 @@
 
 Private voice dictation and a voice assistant. Hold <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd>
 (<kbd>⌘</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd> on a Mac), speak, and let go:
-Kem Cho transcribes what you said on your computer with Whisper and pastes it
+Kem Cho transcribes what you said on your computer and pastes it
 at the cursor. Hold <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>K</kbd> instead to ask
 a question: a local language model answers and Kem Cho reads the reply aloud.
 Audio never leaves your machine.
@@ -16,8 +16,9 @@ Download: [latest release](https://github.com/montooshah/kem-cho/releases/latest
 
 - Hold-to-talk or tap-to-toggle global shortcut, from the tray.
 - Local transcription with [whisper.cpp](https://github.com/ggerganov/whisper.cpp)
-  (via `whisper-rs`); models download once from Hugging Face and are checked
-  against pinned SHA-256 hashes.
+  (via `whisper-rs`) or [TinyASR](https://github.com/dkaraush/tinyasr), whose
+  30–40 MB models for English, Hindi and Gujarati suit phones and older
+  computers. Models download once and are checked against pinned SHA-256 hashes.
 - Silence is dropped before transcription, and Whisper's non-speech markers
   (`[BLANK_AUDIO]`, `(music)`) are never pasted.
 - Clean-up: filler-word removal, word replacements, vocabulary hints, and the
@@ -44,8 +45,9 @@ Download: [latest release](https://github.com/montooshah/kem-cho/releases/latest
 
 | Path | What |
 | --- | --- |
-| `crates/kemcho-core` | Audio capture, resampling, VAD, Whisper, models, clean-up, settings, history, Ollama agent (`agent`), speech output (`tts`) |
+| `crates/kemcho-core` | Audio capture, resampling, VAD, Whisper and TinyASR, models, clean-up, settings, history, Ollama agent (`agent`), speech output (`tts`) |
 | `crates/kemcho-cli` | `kemcho` command-line tool |
+| `vendor/tinyasr` | Copy of the TinyASR library ([why](vendor/README.md)) |
 | `app/` | Tauri 2 app for desktop and phones (React front end, Rust in `app/src-tauri`, Android project in `app/src-tauri/gen/android`) |
 | `site/` | Landing page and browser demo, deployed to [Render](https://kem-cho.onrender.com) (`render.yaml`) |
 
@@ -60,10 +62,21 @@ cd app && npm install
 npm run tauri dev          # desktop app
 cargo test --workspace     # core tests
 cargo run -p kemcho-cli -- transcribe speech.wav
+cargo run -p kemcho-cli -- transcribe speech.wav --model tinyasr-en --json   # word times
 cargo run -p kemcho-cli -- record --seconds 5
 cargo run -p kemcho-cli -- ask "What is the capital of Gujarat?"
 cargo run -p kemcho-cli -- chat --seconds 5   # speak a question, hear the answer
 ```
+
+Other programs can use `kemcho-core` alone. Without its default features it has
+TinyASR only, and needs no CMake, sound library or whisper.cpp:
+
+```toml
+kemcho-core = { git = "https://github.com/montooshah/kem-cho", default-features = false }
+```
+
+`Transcriber::transcribe_wav` handles recordings of any length, and nothing
+reaches the network after `Model::download`.
 
 Android needs JDK 17, the Android SDK with NDK 27, the Rust
 `aarch64-linux-android` target, and `NDK_HOME` plus
@@ -102,5 +115,5 @@ the next. iPhone builds need an Apple Developer account and aren't built yet.
 ## Credits
 
 Inspired by [Hex](https://github.com/anomalyco/hex) (MIT). Speech recognition
-by OpenAI Whisper and whisper.cpp; voices by Piper; language models via
-Ollama. MIT licensed.
+by OpenAI Whisper and whisper.cpp, and by Telegram's TinyASR (Apache 2.0);
+voices by Piper; language models via Ollama. MIT licensed.
