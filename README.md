@@ -52,7 +52,7 @@ Download: [latest release](https://github.com/montooshah/kem-cho/releases/latest
 ## Develop
 
 Linux needs `libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
-libasound2-dev libxdo-dev clang cmake`. macOS needs Xcode command-line tools;
+libasound2-dev libxdo-dev libssl-dev clang cmake`. macOS needs Xcode command-line tools;
 Windows needs the MSVC build tools, LLVM and CMake.
 
 ```sh
