@@ -25,7 +25,7 @@ pub const LANGUAGES: &[Language] = &[
         id: "hi",
         label: "Hindi (हिन्दी)",
         whisper: "hi",
-        default_model: "hi-small",
+        default_model: "tinyasr-hi",
         hint: "Written in Devanagari.",
     },
     Language {
@@ -39,14 +39,14 @@ pub const LANGUAGES: &[Language] = &[
         id: "gu",
         label: "Gujarati (ગુજરાતી)",
         whisper: "gu",
-        default_model: "gu-small",
+        default_model: "tinyasr-gu",
         hint: "Written in Gujarati script.",
     },
     Language {
         id: "gu-en",
         label: "Gujarati + English",
         whisper: "gu",
-        default_model: "gu-small",
+        default_model: "tinyasr-gu",
         hint: "Early support: English words come out in Gujarati script or may be missed.",
     },
 ];
